@@ -94,6 +94,16 @@ Extra parallel workers use `-2`, `-3` suffixes (e.g. `hibi-matcha-frontend-2`) a
 - **Does not authorize itself.** Merging to `main` and `railway up` happen only on the user's explicit instruction. The PM prepares, verifies and reports, then asks.
 - Reports to the user in plain Thai: what changed, what is blocked and why, what decision is needed.
 
+### Task tracking (EWC)
+
+Work is tracked in **Eden Work Control (EWC)**, the `work_item_*` / `board_snapshot` MCP tools. Use project **HIBI (`HB`)**, id `3f895981-0f09-450b-8f2b-2bd308f57218`.
+
+- HB is shared with another team: the "Emerald Grove" team (Room Master ARIN) uses it for the separate `edenharvestdev/hibi-matcha` repo. Never edit, move or claim their items.
+- Mark every item from this repo with the label `pos-hibimatcha-love`. Start its description with `Repository: https://github.com/edenharvestdev/pos-hibimatcha-love | Team: hibi-matcha (PM: hibi-matcha-PM)`.
+- Statuses: `backlog` → `in_review` → `verify` → `uat` → `done`.
+- The PM creates and moves items. Workers report to the PM via `SendMessage`, not by writing to EWC.
+- A full `board_snapshot` of HB is about 700 KB and overflows the tool output. Filter it with `jq` from the saved file, or use `work_item_list`/`work_item_get`.
+
 ### Designer role
 
 Produces mockups (HTML or images under `docs/design/`) and short UX specs from the PM's brief, using `client/src/styles/tokens.css`. Flow: designer → PM approves → frontend implements. Don't redesign established navigation, the POS cart/menu layout, or the color scheme without the user's approval via the PM.
