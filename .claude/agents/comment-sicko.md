@@ -1,1 +1,0 @@
-/Users/paul/Desktop/repo/pstack/agents/comment-sicko.md
