@@ -68,7 +68,8 @@ async function startServer() {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
   }
 
-  server.listen(port, "0.0.0.0", () => {
+  // HOST lets local tooling (e2e) bind to loopback only; deployments keep 0.0.0.0.
+  server.listen(port, process.env.HOST || "0.0.0.0", () => {
     console.log(`Server running on port ${port}`);
   });
 }
