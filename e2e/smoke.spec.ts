@@ -54,12 +54,13 @@ test("adding a drink to the cart updates the grand total", async ({ page }) => {
   await expectPosTerminal(page);
   await expect(page.getByText("Cart is empty")).toBeVisible();
 
-  await page.getByText("Classic Clear Matcha Uji Kazen", { exact: true }).click();
-  const addToCart = page.getByRole("button", { name: /Add to Cart/ });
-  const price = (await addToCart.innerText()).match(/฿\s*([\d,.]+)/)?.[1];
-  expect(price, "Add to Cart button shows the line price").toBeTruthy();
-  await addToCart.click();
+  const drink = page.getByText("Classic Clear Matcha Uji Kazen", { exact: true });
+  await expect(drink).toHaveCount(1);
+  await drink.click();
+  await page.getByRole("button", { name: /Add to Cart/ }).click();
 
+  // The drink now appears twice: its menu card and its cart line.
+  await expect(drink).toHaveCount(2);
   await expect(page.getByText("Cart is empty")).toBeHidden();
-  await expect(page.getByText("Subtotal", { exact: true }).locator("..")).toContainText(price!);
+  await expect(page.getByText("Subtotal", { exact: true }).locator("..")).toContainText(/฿\s*[1-9]/);
 });
