@@ -83,6 +83,7 @@ This workspace runs as a team of Claude Desktop sessions, grouped in the sidebar
 | `hibi-matcha-designer` | Mockups and UX specs only (written under `docs/design/`). No app code. |
 | `hibi-matcha-frontend` | Implements UI in `client/` from PM-approved mockups. Never edits `server/` or `drizzle/`. |
 | `hibi-matcha-backend` | Owns `server/`, `drizzle/`, `shared/`, server tests. Never edits `client/`. |
+| `hibi-matcha-reviewer` | Read-only review gate between a worker's hand-off and PM acceptance (pstack `blast-radius` / `interrogate`). |
 
 Extra parallel workers use `-2`, `-3` suffixes (e.g. `hibi-matcha-frontend-2`) and follow the same role rules.
 
@@ -115,6 +116,22 @@ Implements approved designs in `client/`. Agrees any API contract (procedure nam
 ### Backend role
 
 Implements PM briefs in `server/`, `drizzle/`, `shared/`. Owns the tRPC contract with the frontend: agree changes via `SendMessage` first, then restate them in the hand-off. Every query is branch-scoped. New migrations survive a second `pnpm db:migrate`. Never edits `client/`, never touches Railway variables or production data. Works in its own worktree/branch. Done means: `pnpm check` + `pnpm test` green against a local test DB. Hands the branch to the PM and does not merge or deploy.
+
+### Reviewer role
+
+`hibi-matcha-reviewer` reviews a worker's branch after hand-off and before the PM accepts it. It runs pstack's **blast-radius** on the diff, **interrogate** when the design is contested, and checks the evidence against **principle-prove-it-works**. It is read-only: it never edits, commits or pushes. Findings go to the PM via `SendMessage` with file:line, the failing run, and a verdict (accept / fix first). Only findings proven by a real run count.
+
+### pstack workflow
+
+The team works with **pstack** skills: Poteto's agent workflow, from the local mirror at `/Users/paul/Desktop/repo/pstack` (`backnotprop/pstack`). Every skill is symlinked into `.claude/skills/<name>`, and the `poteto-agent`/`comment-sicko` subagents into `.claude/agents/`. The links are absolute paths, so they resolve only on this machine. Update pstack with `git -C /Users/paul/Desktop/repo/pstack pull`; never edit the linked files from here.
+
+- **Claude Code mapping.** pstack is written for Cursor. Read `/Users/paul/Desktop/repo/pstack/docs/harness/claude-code.md` once per session and translate with it: `Task` → `Agent`, `AskQuestion` → `AskUserQuestion`, Cursor model slugs → `model`/`effort` (e.g. `claude-opus-5-5-xhigh-fast` → `opus` + `xhigh`). Almost every pstack skill is `disable-model-invocation`, so the `Skill` tool refuses it. To run one, `Read` its `SKILL.md` and follow it. The user types it as `/poteto-mode`, `/blast-radius`, …. Cursor-only steps (Bugbot, Automations, cloud agents) are skipped with one line.
+- **Who uses what.**
+  - Frontend and backend workers run every brief under **poteto-mode**. They pick its playbook (`Feature`, `Bug fix`, `Refactoring`, `Investigation`, …), delegate code to `poteto-agent` subagents (pass `model` and `effort` on every spawn), and start each kickoff with `Read /Users/paul/Desktop/repo/pstack/skills/poteto-mode/worker.md before anything else.`
+  - The designer uses `architect`/`interrogate` for contested UX shapes.
+  - The PM uses `figure-it-out` or `Multi-phase plan` to split large work into briefs, and `show-me-your-work` for long unattended runs.
+- **Precedence.** This file's team rules win where pstack conflicts with them. pstack's Autonomy says "just do it" for reversible work. Here, the role boundaries still hold: file ownership, no merge, no deploy, no Railway/production DB. The PM's brief plus the hand-off evidence rule below is "the bar in your kickoff". Run pstack's `Opening a PR`, `Shipping` and `Babysit` playbooks only when the PM's brief says to. A worker's branch goes to `dev` through the PM. Only the `dev` → `main` PR targets `main`, and it is opened on the user's instruction.
+- **Models.** No `~/.claude/rules/pstack-models.md` exists, so pstack's defaults apply (code, prose and judgment on `opus xhigh`, mechanical edits on `opus high`). `/setup-pstack` writes that file at user level, so it changes every project on this machine. Run it only on the user's request.
 
 ### Hand-off evidence rule (every frontend and backend session)
 
