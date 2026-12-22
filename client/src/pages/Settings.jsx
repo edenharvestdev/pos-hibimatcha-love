@@ -30,8 +30,10 @@ const SETTINGS_TABS = [
   { id: 'about', label: 'About', labelKey: 'settings.about', icon: 'IconInfo' },
 ];
 
-export const PageSettings = () => {
-  const [tab, setTab] = useState('profile');
+export const PageSettings = ({ initialTab = 'profile' }) => {
+  const [selectedTab, setTab] = useState(initialTab);
+  const session = getSession();
+  const tab = session?.mustChangePassword || session?.mustChangePin ? 'security' : selectedTab;
   const { theme, setTheme, t, lang, role } = useApp();
 
   const filteredTabs = useMemo(() => {
@@ -454,6 +456,15 @@ const SettingsTotp = () => {
 const SettingsSecurity = () => {
   const session = getSession();
   const forceChange = session?.mustChangePassword || session?.mustChangePin;
+  const { navigate } = useApp();
+  const clearForcedFlag = (patch) => {
+    if (!session) return;
+    const next = { ...session, ...patch };
+    setSession(next);
+    if (forceChange && !next.mustChangePassword && !next.mustChangePin) {
+      navigate(next.role === 'staff' ? '/pos/terminal' : '/branch-select');
+    }
+  };
   const [pwdForm, setPwdForm] = useState({ current: '', next: '', confirm: '' });
   const [pinForm, setPinForm] = useState({ current: '', next: '' });
   const [pwdMsg, setPwdMsg] = useState(null);
@@ -463,7 +474,7 @@ const SettingsSecurity = () => {
     onSuccess: () => {
       setPwdMsg({ type: 'success', text: 'Password updated.' });
       setPwdForm({ current: '', next: '', confirm: '' });
-      if (session) setSession({ ...session, mustChangePassword: false });
+      clearForcedFlag({ mustChangePassword: false });
     },
     onError: (e) => setPwdMsg({ type: 'error', text: e.message || 'Failed to update password' }),
   });
@@ -471,7 +482,7 @@ const SettingsSecurity = () => {
     onSuccess: () => {
       setPinMsg({ type: 'success', text: 'PIN updated.' });
       setPinForm({ current: '', next: '' });
-      if (session) setSession({ ...session, mustChangePin: false });
+      clearForcedFlag({ mustChangePin: false });
     },
     onError: (e) => setPinMsg({ type: 'error', text: e.message || 'Failed to update PIN' }),
   });
