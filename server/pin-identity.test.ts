@@ -145,7 +145,13 @@ describe("PIN identity: login and PIN uniqueness per branch", () => {
     });
 
     it("rejects it on setMyPin too", async () => {
-      await expect(callerAs(bob, "staff", shared).staff.setMyPin({ newPin: "4821" })).rejects.toMatchObject({ code: "CONFLICT" });
+      const noPin = await addStaff("No PIN", null, [shared]);
+      await expect(callerAs(noPin, "staff", shared).staff.setMyPin({ newPin: "4821" })).rejects.toMatchObject({ code: "CONFLICT" });
+    });
+
+    it("refuses setMyPin when the caller already has a PIN", async () => {
+      await expect(callerAs(bob, "staff", shared).staff.setMyPin({ newPin: "3999" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(verifyPin("5932", (await row(bob)).pinHash!)).toBe(true);
     });
 
     it("does not say which staff member holds the PIN", async () => {
@@ -169,8 +175,9 @@ describe("PIN identity: login and PIN uniqueness per branch", () => {
     it("rejects the default PIN on self-service PIN changes", async () => {
       await expect(callerAs(bob, "staff", shared).posAuth.changePin({ currentPin: "5932", newPin: "1234" }))
         .rejects.toMatchObject({ code: "BAD_REQUEST" });
-      await expect(callerAs(bob, "staff", shared).staff.setMyPin({ newPin: "1234" }))
-        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const noPin = await addStaff("No PIN default", null, [shared]);
+      await expect(callerAs(noPin, "staff", shared).staff.setMyPin({ newPin: "1234" }))
+        .rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/default/i) });
     });
   });
 
@@ -224,7 +231,8 @@ describe("PIN identity: login and PIN uniqueness per branch", () => {
 
     it("clears the PIN when an inactive member is reactivated without a new PIN", async () => {
       const erin = await addStaff("Erin", "2611", [shared], "inactive");
-      await (await superAdmin(shared)).staff.update({ id: erin, status: "active" });
+      const res = await (await superAdmin(shared)).staff.update({ id: erin, status: "active" });
+      expect(res.pinCleared).toBe(true);
       const r = await row(erin);
       expect(r.status).toBe("active");
       expect(r.pinHash).toBeNull();
@@ -237,11 +245,41 @@ describe("PIN identity: login and PIN uniqueness per branch", () => {
     });
   });
 
+  describe("responses never carry secrets", () => {
+    const secretKeys = ["pinHash", "passwordHash", "totpSecret"];
+
+    it("create, update and changeRole return no hashes or TOTP secret, and an unrelated update keeps the PIN", async () => {
+      const home = await addBranch(`PIN secrets ${tag}`);
+      const admin = await superAdmin(home);
+      const created = await admin.staff.create({ firstName: `Secret ${tag}`, branchIds: [home], pin: "3721", password: "longpass1" });
+      staffIds.push(created.id);
+      await (await db()).update(staff).set({ totpSecret: "JBSWY3DPEHPK3PXP" }).where(eq(staff.id, created.id));
+
+      const updated = await admin.staff.update({ id: created.id, phone: "0800000000" });
+      const promoted = await callerAs((await addStaff("Root", null, [])), "super_admin", home).staff.changeRole({ id: created.id, role: "staff" });
+      const [audit] = await (await db()).select().from(auditLogs)
+        .where(and(eq(auditLogs.action, "create"), eq(auditLogs.entityId, created.id)));
+
+      for (const payload of [created, updated, promoted, audit.afterData as object]) {
+        for (const key of secretKeys) expect(payload).not.toHaveProperty(key);
+      }
+      expect(JSON.stringify([created, updated, promoted, audit])).not.toContain("JBSWY3DPEHPK3PXP");
+      expect(updated).toMatchObject({ phone: "0800000000", hasPin: true, pinCleared: false });
+      expect(verifyPin("3721", (await row(created.id)).pinHash!)).toBe(true);
+    });
+
+    it("updateMyProfile returns no hashes or TOTP secret", async () => {
+      const me = await addStaff("Self", "3832", [shared]);
+      const updated = await callerAs(me, "staff", shared).posAuth.updateMyProfile({ phone: "0811111111" });
+      for (const key of secretKeys) expect(updated).not.toHaveProperty(key);
+    });
+  });
+
   describe("probe throttle", () => {
     it("throttles self-service attempts to pick a taken PIN", async () => {
       const branchId = await addBranch(`PIN probe ${tag}`);
       await addStaff("Holder", "9376", [branchId]);
-      const prober = await addStaff("Prober", "9487", [branchId]);
+      const prober = await addStaff("Prober", null, [branchId]);
 
       for (let i = 0; i < 5; i++) {
         await expect(callerAs(prober, "staff", branchId).staff.setMyPin({ newPin: "9376" })).rejects.toMatchObject({ code: "CONFLICT" });

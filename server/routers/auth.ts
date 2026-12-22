@@ -11,6 +11,7 @@ import { generateEmployeeCode } from "../lib/audit";
 import { isDefaultPassword, isDefaultPin, DEFAULT_PASSWORDS } from "../lib/defaultCredentials";
 import { createTotpSecret, getTotpUri, verifyTotpCode } from "../lib/totp";
 import { assertPinAvailable, staffMatchingPin } from "../lib/pinUniqueness";
+import { publicStaff } from "../lib/publicStaff";
 import { publicProcedure, router, staffProcedure } from "../_core/trpc";
 
 // ─── Rate Limiting for PIN login ────────────────────────────────────────────
@@ -278,7 +279,7 @@ export const authRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await db.update(staff).set(input as any).where(eq(staff.id, ctx.staff.staffId));
       const [updated] = await db.select().from(staff).where(eq(staff.id, ctx.staff.staffId)).limit(1);
-      return updated;
+      return publicStaff(updated);
     }),
 
   changePassword: staffProcedure

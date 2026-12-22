@@ -89,12 +89,15 @@ export function StaffDetailDrawer({ open, onClose, staffId, onUpdated }) {
   });
 
   // Mutations
+  const alertIfPinCleared = (res) => {
+    if (res?.pinCleared) alert("This staff member's PIN was cleared because it may match another staff member's PIN in their branch. Set a new PIN for them with Reset PIN.");
+  };
   const updateStaff = trpc.staff.update.useMutation({
-    onSuccess: () => { refetch(); onUpdated?.(); setMode("view"); },
+    onSuccess: (res) => { alertIfPinCleared(res); refetch(); onUpdated?.(); setMode("view"); },
   });
   const assignBranches = trpc.staff.assignToBranches.useMutation({
     onSuccess: (res) => {
-      if (res?.pinCleared) alert("This staff member's PIN was cleared because it may match a PIN in the new branch. Set a new PIN for them, or ask them to set one in Settings → Security.");
+      alertIfPinCleared(res);
       refetch(); onUpdated?.(); setMode("view");
     },
   });

@@ -7,6 +7,7 @@ import { hashPassword, hashPin } from "../lib/auth";
 import { generateEmployeeCode, logAudit } from "../lib/audit";
 import { isDefaultPin } from "../lib/defaultCredentials";
 import { assertPinAvailable, clearPinIfItMayCollide } from "../lib/pinUniqueness";
+import { publicStaff } from "../lib/publicStaff";
 import { router, staffProcedure, staffAdminProcedure, superAdminProcedure } from "../_core/trpc";
 
 const StaffInput = z.object({
@@ -185,9 +186,9 @@ export const staffRouter = router({
       }
 
       const [created] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
-      await logAudit({ staff: ctx.staff, action: "create", entity: "staff", entityId: id, afterData: created });
+      await logAudit({ staff: ctx.staff, action: "create", entity: "staff", entityId: id, afterData: publicStaff(created) });
       // Return PIN in plaintext so admin can share it with the new staff
-      return { ...created, generatedPin: input.pin || null };
+      return { ...publicStaff(created), generatedPin: input.pin || null };
     }),
 
   update: staffAdminProcedure
@@ -223,12 +224,11 @@ export const staffRouter = router({
       }
 
       await db.update(staff).set(updateData as any).where(eq(staff.id, id));
-      if (data.status === "active" && targetStaff.status !== "active" && !pin) {
-        await clearPinIfItMayCollide(db, ctx.staff, targetStaff);
-      }
+      const pinCleared = data.status === "active" && targetStaff.status !== "active" && !pin
+        && await clearPinIfItMayCollide(db, ctx.staff, targetStaff);
       const [updated] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
       await logAudit({ staff: ctx.staff, action: "update", entity: "staff", entityId: id });
-      return updated;
+      return { ...publicStaff(updated), pinCleared };
     }),
 
   archive: staffAdminProcedure
@@ -385,7 +385,7 @@ export const staffRouter = router({
       await db.update(staff).set({ role: input.role }).where(eq(staff.id, input.id));
       const [updated] = await db.select().from(staff).where(eq(staff.id, input.id)).limit(1);
       await logAudit({ staff: ctx.staff, action: "change_role", entity: "staff", entityId: input.id });
-      return updated;
+      return publicStaff(updated);
     }),
 
   // Staff can view their own profile
@@ -435,6 +435,9 @@ export const staffRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [me] = await db.select({ pinHash: staff.pinHash }).from(staff).where(eq(staff.id, ctx.staff.staffId)).limit(1);
+      if (me?.pinHash)
+        throw new TRPCError({ code: "BAD_REQUEST", message: "You already have a PIN. Change it with your current PIN." });
       if (isDefaultPin(input.newPin))
         throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a PIN other than the default PIN" });
       await assertPinAvailable(db, ctx.staff, { pin: input.newPin, staffId: ctx.staff.staffId });
