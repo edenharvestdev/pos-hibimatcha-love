@@ -17,7 +17,7 @@ async function expectPosTerminal(page: Page) {
 
 test("landing page offers POS and Backoffice entry points", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Hibi Matcha.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Welcome to/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Open POS/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Backoffice/ })).toBeVisible();
 });
