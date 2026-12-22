@@ -5,6 +5,8 @@ import { getDb } from "../db";
 import { staff, staffBranches } from "../../drizzle/schema";
 import { hashPassword, hashPin } from "../lib/auth";
 import { generateEmployeeCode, logAudit } from "../lib/audit";
+import { isDefaultPin } from "../lib/defaultCredentials";
+import { assertPinAvailable } from "../lib/pinUniqueness";
 import { router, staffProcedure, staffAdminProcedure, superAdminProcedure } from "../_core/trpc";
 
 const StaffInput = z.object({
@@ -130,6 +132,7 @@ export const staffRouter = router({
       if (ctx.staff.role !== "super_admin" && !ctx.staff.currentBranchId) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Branch context required" });
       }
+      if (input.pin) await assertPinAvailable(db, { pin: input.pin, branchIds: targetBranchId ? [targetBranchId] : [] });
 
       const allStaff = await db.select({ id: staff.id }).from(staff);
       let code = input.employeeCode;
@@ -210,7 +213,10 @@ export const staffRouter = router({
 
       const updateData: Record<string, unknown> = { ...data };
       if (password) updateData.passwordHash = hashPassword(password);
-      if (pin) updateData.pinHash = hashPin(pin);
+      if (pin) {
+        await assertPinAvailable(db, { pin, staffId: id });
+        updateData.pinHash = hashPin(pin);
+      }
 
       await db.update(staff).set(updateData as any).where(eq(staff.id, id));
       const [updated] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
@@ -265,6 +271,7 @@ export const staffRouter = router({
         }
       }
 
+      await assertPinAvailable(db, { pin: input.newPin, staffId: input.id });
       await db.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, input.id));
       await logAudit({ staff: ctx.staff, action: "reset_pin", entity: "staff", entityId: input.id });
       return { success: true, newPin: input.newPin };
@@ -411,6 +418,9 @@ export const staffRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      if (isDefaultPin(input.newPin))
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a PIN other than the default PIN" });
+      await assertPinAvailable(db, { pin: input.newPin, staffId: ctx.staff.staffId, selfService: true });
       await db.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, ctx.staff.staffId));
       return { success: true };
     }),

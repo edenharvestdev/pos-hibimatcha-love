@@ -10,6 +10,7 @@ import {
 import { generateEmployeeCode } from "../lib/audit";
 import { isDefaultPassword, isDefaultPin, DEFAULT_PASSWORDS } from "../lib/defaultCredentials";
 import { createTotpSecret, getTotpUri, verifyTotpCode } from "../lib/totp";
+import { assertPinAvailable, staffMatchingPin } from "../lib/pinUniqueness";
 import { publicProcedure, router, staffProcedure } from "../_core/trpc";
 
 // ─── Rate Limiting for PIN login ────────────────────────────────────────────
@@ -149,8 +150,13 @@ export const authRouter = router({
         (s) => staffIds.includes(s.id) && s.pinHash
       );
 
-      const matched = branchStaffList.find((s) => verifyPin(input.pin, s.pinHash!));
-      if (!matched) throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid credentials" });
+      const matches = staffMatchingPin(input.pin, branchStaffList);
+      if (matches.length === 0) throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid credentials" });
+      if (matches.length > 1) throw new TRPCError({
+        code: "CONFLICT",
+        message: "This PIN is shared by more than one staff member at this branch. Sign in with your employee code and password, then change your PIN.",
+      });
+      const [matched] = matches;
 
       // Reset rate limit on success
       resetPinRateLimit(input.branchId);
@@ -304,6 +310,9 @@ export const authRouter = router({
         .where(eq(staff.id, ctx.staff.staffId)).limit(1);
       if (member?.pinHash && !verifyPin(input.currentPin, member.pinHash))
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Current PIN is incorrect" });
+      if (isDefaultPin(input.newPin))
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a PIN other than the default PIN" });
+      await assertPinAvailable(db, { pin: input.newPin, staffId: ctx.staff.staffId, selfService: true });
 
       await db.update(staff)
         .set({ pinHash: hashPin(input.newPin) })
