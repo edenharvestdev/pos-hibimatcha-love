@@ -1308,7 +1308,6 @@ export const PageAdminStaff = () => {
     onSuccess: () => { refetchStaff(); setModal(false); setNewStaff({ firstName: '', lastName: '', email: '', role: 'staff', pin: '', password: '', branchIds: [] }); },
     onError: (err) => alert(err.message),
   });
-  const assignBranchesMut = trpc.staff.assignToBranches.useMutation({ onSuccess: () => refetchStaff() });
 
   const roleLabel = { super_admin: 'Super Admin', staff_admin: 'Staff Admin', staff: 'Staff' };
   const roleClass = { super_admin: 'pill-matcha', staff_admin: 'pill-gold', staff: '' };
@@ -1469,11 +1468,8 @@ export const PageAdminStaff = () => {
                   role: newStaff.role,
                   pin: newStaff.pin || undefined,
                   password: newStaff.password || undefined,
+                  branchIds: newStaff.branchIds,
                 });
-                // Assign branches after creation
-                if (result?.id && newStaff.branchIds.length > 0) {
-                  try { await assignBranchesMut.mutateAsync({ staffId: result.id, branchIds: newStaff.branchIds }); } catch(e) {}
-                }
                 // Show created credentials
                 const pin = result?.generatedPin || newStaff.pin;
                 const code = result?.employeeCode;

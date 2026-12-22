@@ -93,7 +93,10 @@ export function StaffDetailDrawer({ open, onClose, staffId, onUpdated }) {
     onSuccess: () => { refetch(); onUpdated?.(); setMode("view"); },
   });
   const assignBranches = trpc.staff.assignToBranches.useMutation({
-    onSuccess: () => { refetch(); onUpdated?.(); setMode("view"); },
+    onSuccess: (res) => {
+      if (res?.pinCleared) alert("This staff member's PIN was cleared because it may match a PIN in the new branch. Set a new PIN for them, or ask them to set one in Settings → Security.");
+      refetch(); onUpdated?.(); setMode("view");
+    },
   });
   const archiveStaff = trpc.staff.archive.useMutation({
     onSuccess: () => { onUpdated?.(); onClose(); },

@@ -61,6 +61,17 @@ export function verifyPin(pin: string, stored: string): boolean {
   }
 }
 
+export async function verifyPinAsync(pin: string, stored: string): Promise<boolean> {
+  try {
+    if (stored.includes(":") && !stored.startsWith("$2")) {
+      return verifyLegacySha256Pin(pin, stored);
+    }
+    return await bcrypt.compare(pin, stored);
+  } catch {
+    return false;
+  }
+}
+
 // ─── Legacy format support (for existing hashes until re-hashed on next login) ─
 function verifyLegacyScrypt(password: string, stored: string): boolean {
   try {

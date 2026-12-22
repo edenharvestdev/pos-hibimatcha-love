@@ -6,7 +6,7 @@ import { staff, staffBranches } from "../../drizzle/schema";
 import { hashPassword, hashPin } from "../lib/auth";
 import { generateEmployeeCode, logAudit } from "../lib/audit";
 import { isDefaultPin } from "../lib/defaultCredentials";
-import { assertPinAvailable } from "../lib/pinUniqueness";
+import { assertPinAvailable, clearPinIfItMayCollide } from "../lib/pinUniqueness";
 import { router, staffProcedure, staffAdminProcedure, superAdminProcedure } from "../_core/trpc";
 
 const StaffInput = z.object({
@@ -123,7 +123,7 @@ export const staffRouter = router({
     }),
 
   create: staffAdminProcedure
-    .input(StaffInput.required({ firstName: true }))
+    .input(StaffInput.required({ firstName: true }).extend({ branchIds: z.array(z.number().int()).optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -132,7 +132,13 @@ export const staffRouter = router({
       if (ctx.staff.role !== "super_admin" && !ctx.staff.currentBranchId) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Branch context required" });
       }
-      if (input.pin) await assertPinAvailable(db, { pin: input.pin, branchIds: targetBranchId ? [targetBranchId] : [] });
+      const requestedBranchIds = input.branchIds ?? [];
+      if (ctx.staff.role !== "super_admin" && requestedBranchIds.some((b) => b !== ctx.staff.currentBranchId)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "You can only assign staff to your own branch" });
+      }
+      const primaryBranchId = targetBranchId ?? requestedBranchIds[0];
+      const branchIds = Array.from(new Set([...(primaryBranchId ? [primaryBranchId] : []), ...requestedBranchIds]));
+      if (input.pin) await assertPinAvailable(db, ctx.staff, { pin: input.pin, branchIds });
 
       const allStaff = await db.select({ id: staff.id }).from(staff);
       let code = input.employeeCode;
@@ -160,7 +166,7 @@ export const staffRouter = router({
         email: input.email,
         phone: input.phone,
         role: ctx.staff.role === "super_admin" ? (input.role ?? "staff") : (input.role === "super_admin" ? "staff" : (input.role ?? "staff")),
-        primaryBranchId: targetBranchId,
+        primaryBranchId,
         employmentType: input.employmentType ?? "full-time",
         hireDate: input.hireDate as any,
         status: "active",
@@ -172,12 +178,10 @@ export const staffRouter = router({
 
       const id = (result as any).insertId as number;
 
-      if (targetBranchId) {
-        await db.insert(staffBranches).values({
-          staffId: id,
-          branchId: targetBranchId,
-          isPrimary: true,
-        }).onDuplicateKeyUpdate({ set: { isPrimary: true } });
+      if (branchIds.length > 0) {
+        await db.insert(staffBranches).values(
+          branchIds.map((branchId) => ({ staffId: id, branchId, isPrimary: branchId === primaryBranchId })),
+        );
       }
 
       const [created] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
@@ -214,11 +218,14 @@ export const staffRouter = router({
       const updateData: Record<string, unknown> = { ...data };
       if (password) updateData.passwordHash = hashPassword(password);
       if (pin) {
-        await assertPinAvailable(db, { pin, staffId: id });
+        await assertPinAvailable(db, ctx.staff, { pin, staffId: id });
         updateData.pinHash = hashPin(pin);
       }
 
       await db.update(staff).set(updateData as any).where(eq(staff.id, id));
+      if (data.status === "active" && targetStaff.status !== "active" && !pin) {
+        await clearPinIfItMayCollide(db, ctx.staff, targetStaff);
+      }
       const [updated] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
       await logAudit({ staff: ctx.staff, action: "update", entity: "staff", entityId: id });
       return updated;
@@ -271,7 +278,7 @@ export const staffRouter = router({
         }
       }
 
-      await assertPinAvailable(db, { pin: input.newPin, staffId: input.id });
+      await assertPinAvailable(db, ctx.staff, { pin: input.newPin, staffId: input.id });
       await db.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, input.id));
       await logAudit({ staff: ctx.staff, action: "reset_pin", entity: "staff", entityId: input.id });
       return { success: true, newPin: input.newPin };
@@ -346,6 +353,10 @@ export const staffRouter = router({
         }
       }
 
+      const current = await db.select({ branchId: staffBranches.branchId }).from(staffBranches)
+        .where(eq(staffBranches.staffId, input.staffId));
+      const added = input.branchIds.filter((b) => !current.some((c) => c.branchId === b));
+
       // Remove existing and re-add
       await db.delete(staffBranches).where(eq(staffBranches.staffId, input.staffId));
       if (input.branchIds.length > 0) {
@@ -357,7 +368,13 @@ export const staffRouter = router({
           }))
         );
       }
-      return { success: true };
+      let pinCleared = false;
+      if (added.length > 0) {
+        const [member] = await db.select({ id: staff.id, pinHash: staff.pinHash }).from(staff)
+          .where(eq(staff.id, input.staffId)).limit(1);
+        if (member) pinCleared = await clearPinIfItMayCollide(db, ctx.staff, member, added);
+      }
+      return { success: true, pinCleared };
     }),
 
   changeRole: superAdminProcedure
@@ -420,7 +437,7 @@ export const staffRouter = router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       if (isDefaultPin(input.newPin))
         throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a PIN other than the default PIN" });
-      await assertPinAvailable(db, { pin: input.newPin, staffId: ctx.staff.staffId, selfService: true });
+      await assertPinAvailable(db, ctx.staff, { pin: input.newPin, staffId: ctx.staff.staffId });
       await db.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, ctx.staff.staffId));
       return { success: true };
     }),

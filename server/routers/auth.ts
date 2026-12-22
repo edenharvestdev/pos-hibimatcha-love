@@ -150,7 +150,7 @@ export const authRouter = router({
         (s) => staffIds.includes(s.id) && s.pinHash
       );
 
-      const matches = staffMatchingPin(input.pin, branchStaffList);
+      const matches = await staffMatchingPin(input.pin, branchStaffList);
       if (matches.length === 0) throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid credentials" });
       if (matches.length > 1) throw new TRPCError({
         code: "CONFLICT",
@@ -312,7 +312,7 @@ export const authRouter = router({
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Current PIN is incorrect" });
       if (isDefaultPin(input.newPin))
         throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a PIN other than the default PIN" });
-      await assertPinAvailable(db, { pin: input.newPin, staffId: ctx.staff.staffId, selfService: true });
+      await assertPinAvailable(db, ctx.staff, { pin: input.newPin, staffId: ctx.staff.staffId });
 
       await db.update(staff)
         .set({ pinHash: hashPin(input.newPin) })
