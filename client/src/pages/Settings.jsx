@@ -10,6 +10,7 @@ import { Logo } from "@/components/Shell";
 import { trpc } from "@/lib/trpc";
 import { getSession, clearSession, setSession } from "@/lib/authStore";
 import { useAutomation, resetAutomation, AUTOMATION_LABELS } from "@/lib/automationSettings";
+import { errorText } from "@/lib/appErrors";
 
 
 const SETTINGS_TABS = [
@@ -30,8 +31,10 @@ const SETTINGS_TABS = [
   { id: 'about', label: 'About', labelKey: 'settings.about', icon: 'IconInfo' },
 ];
 
-export const PageSettings = () => {
-  const [tab, setTab] = useState('profile');
+export const PageSettings = ({ initialTab = 'profile' }) => {
+  const [selectedTab, setTab] = useState(initialTab);
+  const session = getSession();
+  const tab = session?.mustChangePassword || session?.mustChangePin ? 'security' : selectedTab;
   const { theme, setTheme, t, lang, role } = useApp();
 
   const filteredTabs = useMemo(() => {
@@ -454,6 +457,15 @@ const SettingsTotp = () => {
 const SettingsSecurity = () => {
   const session = getSession();
   const forceChange = session?.mustChangePassword || session?.mustChangePin;
+  const { navigate, t } = useApp();
+  const clearForcedFlag = (patch) => {
+    if (!session) return;
+    const next = { ...session, ...patch };
+    setSession(next);
+    if (forceChange && !next.mustChangePassword && !next.mustChangePin) {
+      navigate(next.role === 'staff' ? '/pos/terminal' : '/branch-select');
+    }
+  };
   const [pwdForm, setPwdForm] = useState({ current: '', next: '', confirm: '' });
   const [pinForm, setPinForm] = useState({ current: '', next: '' });
   const [pwdMsg, setPwdMsg] = useState(null);
@@ -463,18 +475,23 @@ const SettingsSecurity = () => {
     onSuccess: () => {
       setPwdMsg({ type: 'success', text: 'Password updated.' });
       setPwdForm({ current: '', next: '', confirm: '' });
-      if (session) setSession({ ...session, mustChangePassword: false });
+      clearForcedFlag({ mustChangePassword: false });
     },
     onError: (e) => setPwdMsg({ type: 'error', text: e.message || 'Failed to update password' }),
   });
-  const changePin = trpc.posAuth.changePin.useMutation({
+  const { data: me, refetch: refetchMe } = trpc.posAuth.me.useQuery();
+  const hasPin = me?.hasPin !== false;
+  const pinMutation = {
     onSuccess: () => {
       setPinMsg({ type: 'success', text: 'PIN updated.' });
       setPinForm({ current: '', next: '' });
-      if (session) setSession({ ...session, mustChangePin: false });
+      refetchMe();
+      clearForcedFlag({ mustChangePin: false });
     },
-    onError: (e) => setPinMsg({ type: 'error', text: e.message || 'Failed to update PIN' }),
-  });
+    onError: (e) => setPinMsg({ type: 'error', text: errorText(e, t, 'Failed to update PIN') }),
+  };
+  const changePin = trpc.posAuth.changePin.useMutation(pinMutation);
+  const setMyPin = trpc.staff.setMyPin.useMutation(pinMutation);
 
   const handlePwd = () => {
     setPwdMsg(null);
@@ -485,6 +502,7 @@ const SettingsSecurity = () => {
   const handlePin = () => {
     setPinMsg(null);
     if (pinForm.next.length !== 4 || !/^\d{4}$/.test(pinForm.next)) { setPinMsg({ type: 'error', text: 'PIN must be exactly 4 digits' }); return; }
+    if (!hasPin) { setMyPin.mutate({ newPin: pinForm.next }); return; }
     if (pinForm.current.length !== 4) { setPinMsg({ type: 'error', text: 'Current PIN must be 4 digits' }); return; }
     changePin.mutate({ currentPin: pinForm.current, newPin: pinForm.next });
   };
@@ -533,14 +551,14 @@ const SettingsSecurity = () => {
         <SectionHeader title="PIN" desc="4-digit PIN for POS quick access"/>
         <Msg msg={pinMsg}/>
         <div style={{ display: 'flex', gap: 16, alignItems: 'flex-end' }}>
-          <Field label="Current PIN">
+          {hasPin && <Field label="Current PIN">
             <input className="input" type="password" maxLength={4} inputMode="numeric" value={pinForm.current} onChange={(e) => setPinForm({ ...pinForm, current: e.target.value.replace(/\D/g, '') })} placeholder="••••" style={{ width: 100, textAlign: 'center', fontSize: 18, letterSpacing: 4 }}/>
-          </Field>
+          </Field>}
           <Field label="New PIN">
             <input className="input" type="password" maxLength={4} inputMode="numeric" value={pinForm.next} onChange={(e) => setPinForm({ ...pinForm, next: e.target.value.replace(/\D/g, '') })} placeholder="••••" style={{ width: 100, textAlign: 'center', fontSize: 18, letterSpacing: 4 }}/>
           </Field>
-          <button className="btn btn-primary btn-sm" onClick={handlePin} disabled={changePin.isPending}>
-            {changePin.isPending ? 'Updating…' : 'Update PIN'}
+          <button className="btn btn-primary btn-sm" onClick={handlePin} disabled={changePin.isPending || setMyPin.isPending}>
+            {changePin.isPending || setMyPin.isPending ? 'Updating…' : 'Update PIN'}
           </button>
         </div>
       </div>

@@ -13,6 +13,7 @@ import { StaffDetailDrawer } from "@/components/StaffDetailDrawer";
 import BulkInviteModal from "@/components/BulkInviteModal";
 import { ImageUploader } from "@/components/ImageUploader";
 import { OptionStockEffectsModal } from "@/components/OptionStockEffectsModal";
+import { errorText } from "@/lib/appErrors";
 
 const Stat = ({ label, value, color }) => (
   <div>
@@ -1306,9 +1307,7 @@ export const PageAdminStaff = () => {
   const { data: branchOptions = [] } = trpc.branches.listPublic.useQuery(undefined, { staleTime: 5000, refetchOnWindowFocus: true });
   const createStaff = trpc.staff.create.useMutation({
     onSuccess: () => { refetchStaff(); setModal(false); setNewStaff({ firstName: '', lastName: '', email: '', role: 'staff', pin: '', password: '', branchIds: [] }); },
-    onError: (err) => alert(err.message),
   });
-  const assignBranchesMut = trpc.staff.assignToBranches.useMutation({ onSuccess: () => refetchStaff() });
 
   const roleLabel = { super_admin: 'Super Admin', staff_admin: 'Staff Admin', staff: 'Staff' };
   const roleClass = { super_admin: 'pill-matcha', staff_admin: 'pill-gold', staff: '' };
@@ -1469,17 +1468,14 @@ export const PageAdminStaff = () => {
                   role: newStaff.role,
                   pin: newStaff.pin || undefined,
                   password: newStaff.password || undefined,
+                  branchIds: newStaff.branchIds,
                 });
-                // Assign branches after creation
-                if (result?.id && newStaff.branchIds.length > 0) {
-                  try { await assignBranchesMut.mutateAsync({ staffId: result.id, branchIds: newStaff.branchIds }); } catch(e) {}
-                }
                 // Show created credentials
                 const pin = result?.generatedPin || newStaff.pin;
                 const code = result?.employeeCode;
                 alert(`Staff created!\n\nEmployee Code: ${code}${pin ? '\nPIN: ' + pin : ''}\n\nPlease share these credentials securely.`);
               } catch(e) {
-                alert('Failed: ' + (e.message || 'Unknown error'));
+                alert(`${t('Failed', 'ไม่สำเร็จ')}: ${errorText(e, t, 'Unknown error')}`);
               }
             }}
           >{createStaff.isPending ? 'Creating…' : 'Create Account'}</button>

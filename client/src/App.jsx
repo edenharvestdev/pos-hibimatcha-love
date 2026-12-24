@@ -344,6 +344,7 @@ const ROUTES = {
   '/sop/my-tasks': () => <PageSOPMyTasks/>,
   '/sop/material-usage': () => <PageSOPMaterialUsage/>,
   '/settings': () => <PageSettings/>,
+  '/settings/security': () => <PageSettings initialTab="security"/>,
   '/help': () => <PageHelp/>,
 };
 
@@ -376,7 +377,7 @@ const STAFF_ALLOWED_PATHS = [
   '/pos', '/pos/terminal', '/pos/payment', '/pos/receipt', '/pos/kitchen', '/pos/orders', '/pos/pending', '/pos/delivery',
   '/kitchen', '/orders', '/orders/pending',
   '/sop', '/sop/my-tasks', '/sop/my-variants',
-  '/settings',
+  '/settings', '/settings/security',
 ];
 const STAFF_ALLOWED_PREFIXES = ['/pos/', '/sop/'];
 const SUPER_ONLY_PATHS = [

@@ -5,7 +5,10 @@ import { getDb } from "../db";
 import { staff, staffBranches } from "../../drizzle/schema";
 import { hashPassword, hashPin } from "../lib/auth";
 import { generateEmployeeCode, logAudit } from "../lib/audit";
-import { router, staffProcedure, staffAdminProcedure, superAdminProcedure } from "../_core/trpc";
+import { isDefaultPin } from "../lib/defaultCredentials";
+import { clearPinIfItMayCollide, setPinIfAvailable, type DbConn } from "../lib/pinUniqueness";
+import { publicStaff } from "../lib/publicStaff";
+import { appError, router, staffProcedure, staffAdminProcedure, superAdminProcedure } from "../_core/trpc";
 
 const StaffInput = z.object({
   employeeCode: z.string().optional(),
@@ -121,7 +124,7 @@ export const staffRouter = router({
     }),
 
   create: staffAdminProcedure
-    .input(StaffInput.required({ firstName: true }))
+    .input(StaffInput.required({ firstName: true }).extend({ branchIds: z.array(z.number().int()).optional() }))
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
@@ -130,57 +133,68 @@ export const staffRouter = router({
       if (ctx.staff.role !== "super_admin" && !ctx.staff.currentBranchId) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Branch context required" });
       }
-
-      const allStaff = await db.select({ id: staff.id }).from(staff);
-      let code = input.employeeCode;
-      if (!code) {
-        let count = allStaff.length;
-        let isUnique = false;
-        while (!isUnique) {
-          const checkCode = generateEmployeeCode(count);
-          const [existing] = await db.select({ id: staff.id }).from(staff).where(eq(staff.employeeCode, checkCode));
-          if (!existing) {
-            code = checkCode;
-            isUnique = true;
-          } else {
-            count++;
+      const requestedBranchIds = input.branchIds ?? [];
+      if (ctx.staff.role !== "super_admin" && requestedBranchIds.some((b) => b !== ctx.staff.currentBranchId)) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "You can only assign staff to your own branch" });
+      }
+      const primaryBranchId = targetBranchId ?? requestedBranchIds[0];
+      const branchIds = Array.from(new Set([...(primaryBranchId ? [primaryBranchId] : []), ...requestedBranchIds]));
+      // Employee code generation runs inside the PIN lock too, so concurrent
+      // creates in one branch do not race for the same code.
+      const insertStaff = async (conn: DbConn) => {
+        const allStaff = await conn.select({ id: staff.id }).from(staff);
+        let code = input.employeeCode;
+        if (!code) {
+          let count = allStaff.length;
+          let isUnique = false;
+          while (!isUnique) {
+            const checkCode = generateEmployeeCode(count);
+            const [existing] = await conn.select({ id: staff.id }).from(staff).where(eq(staff.employeeCode, checkCode));
+            if (!existing) {
+              code = checkCode;
+              isUnique = true;
+            } else {
+              count++;
+            }
           }
         }
-      }
 
-      const [result] = await db.insert(staff).values({
-        employeeCode: code!,
-        firstName: input.firstName,
-        lastName: input.lastName,
-        firstNameThai: input.firstNameThai,
-        lastNameThai: input.lastNameThai,
-        email: input.email,
-        phone: input.phone,
-        role: ctx.staff.role === "super_admin" ? (input.role ?? "staff") : (input.role === "super_admin" ? "staff" : (input.role ?? "staff")),
-        primaryBranchId: targetBranchId,
-        employmentType: input.employmentType ?? "full-time",
-        hireDate: input.hireDate as any,
-        status: "active",
-        emergencyContactName: input.emergencyContactName,
-        emergencyContactPhone: input.emergencyContactPhone,
-        passwordHash: input.password ? hashPassword(input.password) : undefined,
-        pinHash: input.pin ? hashPin(input.pin) : undefined,
-      });
+        const [result] = await conn.insert(staff).values({
+          employeeCode: code!,
+          firstName: input.firstName,
+          lastName: input.lastName,
+          firstNameThai: input.firstNameThai,
+          lastNameThai: input.lastNameThai,
+          email: input.email,
+          phone: input.phone,
+          role: ctx.staff.role === "super_admin" ? (input.role ?? "staff") : (input.role === "super_admin" ? "staff" : (input.role ?? "staff")),
+          primaryBranchId,
+          employmentType: input.employmentType ?? "full-time",
+          hireDate: input.hireDate as any,
+          status: "active",
+          emergencyContactName: input.emergencyContactName,
+          emergencyContactPhone: input.emergencyContactPhone,
+          passwordHash: input.password ? hashPassword(input.password) : undefined,
+          pinHash: input.pin ? hashPin(input.pin) : undefined,
+        });
 
-      const id = (result as any).insertId as number;
+        const id = (result as any).insertId as number;
 
-      if (targetBranchId) {
-        await db.insert(staffBranches).values({
-          staffId: id,
-          branchId: targetBranchId,
-          isPrimary: true,
-        }).onDuplicateKeyUpdate({ set: { isPrimary: true } });
-      }
+        if (branchIds.length > 0) {
+          await conn.insert(staffBranches).values(
+            branchIds.map((branchId) => ({ staffId: id, branchId, isPrimary: branchId === primaryBranchId })),
+          );
+        }
+        return id;
+      };
+      const id = input.pin
+        ? await setPinIfAvailable(db, ctx.staff, { pin: input.pin, branchIds }, insertStaff)
+        : await insertStaff(db);
 
       const [created] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
-      await logAudit({ staff: ctx.staff, action: "create", entity: "staff", entityId: id, afterData: created });
+      await logAudit({ staff: ctx.staff, action: "create", entity: "staff", entityId: id, afterData: publicStaff(created) });
       // Return PIN in plaintext so admin can share it with the new staff
-      return { ...created, generatedPin: input.pin || null };
+      return { ...publicStaff(created), generatedPin: input.pin || null };
     }),
 
   update: staffAdminProcedure
@@ -210,12 +224,18 @@ export const staffRouter = router({
 
       const updateData: Record<string, unknown> = { ...data };
       if (password) updateData.passwordHash = hashPassword(password);
-      if (pin) updateData.pinHash = hashPin(pin);
-
-      await db.update(staff).set(updateData as any).where(eq(staff.id, id));
+      if (pin) {
+        updateData.pinHash = hashPin(pin);
+        await setPinIfAvailable(db, ctx.staff, { pin, staffId: id },
+          (tx) => tx.update(staff).set(updateData as any).where(eq(staff.id, id)));
+      } else {
+        await db.update(staff).set(updateData as any).where(eq(staff.id, id));
+      }
+      const pinCleared = data.status === "active" && targetStaff.status !== "active" && !pin
+        && await clearPinIfItMayCollide(db, ctx.staff, targetStaff);
       const [updated] = await db.select().from(staff).where(eq(staff.id, id)).limit(1);
       await logAudit({ staff: ctx.staff, action: "update", entity: "staff", entityId: id });
-      return updated;
+      return { ...publicStaff(updated), pinCleared };
     }),
 
   archive: staffAdminProcedure
@@ -265,7 +285,8 @@ export const staffRouter = router({
         }
       }
 
-      await db.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, input.id));
+      await setPinIfAvailable(db, ctx.staff, { pin: input.newPin, staffId: input.id },
+        (tx) => tx.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, input.id)));
       await logAudit({ staff: ctx.staff, action: "reset_pin", entity: "staff", entityId: input.id });
       return { success: true, newPin: input.newPin };
     }),
@@ -339,6 +360,10 @@ export const staffRouter = router({
         }
       }
 
+      const current = await db.select({ branchId: staffBranches.branchId }).from(staffBranches)
+        .where(eq(staffBranches.staffId, input.staffId));
+      const added = input.branchIds.filter((b) => !current.some((c) => c.branchId === b));
+
       // Remove existing and re-add
       await db.delete(staffBranches).where(eq(staffBranches.staffId, input.staffId));
       if (input.branchIds.length > 0) {
@@ -350,7 +375,13 @@ export const staffRouter = router({
           }))
         );
       }
-      return { success: true };
+      let pinCleared = false;
+      if (added.length > 0) {
+        const [member] = await db.select({ id: staff.id, pinHash: staff.pinHash }).from(staff)
+          .where(eq(staff.id, input.staffId)).limit(1);
+        if (member) pinCleared = await clearPinIfItMayCollide(db, ctx.staff, member, added);
+      }
+      return { success: true, pinCleared };
     }),
 
   changeRole: superAdminProcedure
@@ -361,7 +392,7 @@ export const staffRouter = router({
       await db.update(staff).set({ role: input.role }).where(eq(staff.id, input.id));
       const [updated] = await db.select().from(staff).where(eq(staff.id, input.id)).limit(1);
       await logAudit({ staff: ctx.staff, action: "change_role", entity: "staff", entityId: input.id });
-      return updated;
+      return publicStaff(updated);
     }),
 
   // Staff can view their own profile
@@ -411,7 +442,13 @@ export const staffRouter = router({
     .mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await db.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, ctx.staff.staffId));
+      const [me] = await db.select({ pinHash: staff.pinHash }).from(staff).where(eq(staff.id, ctx.staff.staffId)).limit(1);
+      if (me?.pinHash)
+        throw appError("BAD_REQUEST", "PIN_ALREADY_SET", "You already have a PIN. Change it with your current PIN.");
+      if (isDefaultPin(input.newPin))
+        throw appError("BAD_REQUEST", "PIN_IS_DEFAULT", "Choose a PIN other than the default PIN");
+      await setPinIfAvailable(db, ctx.staff, { pin: input.newPin, staffId: ctx.staff.staffId },
+        (tx) => tx.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, ctx.staff.staffId)));
       return { success: true };
     }),
 });
