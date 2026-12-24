@@ -1,44 +1,46 @@
-import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
-import { staff, staffBranches } from "../../drizzle/schema";
+import { branches, staff, staffBranches } from "../../drizzle/schema";
+import { appError } from "../_core/trpc";
 import type { getDb } from "../db";
 import { logAudit } from "./audit";
 import { verifyPinAsync, type StaffTokenPayload } from "./auth";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+export type DbConn = Db | Tx;
 
 export async function staffMatchingPin<T extends { pinHash: string | null }>(pin: string, candidates: T[]): Promise<T[]> {
   const verified = await Promise.all(candidates.map((s) => s.pinHash !== null && verifyPinAsync(pin, s.pinHash)));
   return candidates.filter((_, i) => verified[i]);
 }
 
-// Each rejection tells the caller that a coworker uses that PIN, so cap how
-// often one caller can probe, whichever PIN-setting path they use.
-const PROBE_MAX = 5;
-const PROBE_WINDOW_MS = 15 * 60_000;
-const probes = new Map<number, { count: number; firstAt: number }>();
+// Every availability check tells the caller whether a coworker uses that PIN:
+// a rejection says yes, a success says no. So each check spends from a daily
+// budget per caller, whatever the outcome and whichever PIN-setting path.
+const DAILY_PIN_CHECKS: Record<StaffTokenPayload["role"], number> = { staff: 5, staff_admin: 50, super_admin: 50 };
+const PIN_CHECK_WINDOW_MS = 24 * 60 * 60_000;
+const pinChecks = new Map<number, { count: number; firstAt: number }>();
 
-function assertNotProbing(callerId: number): void {
-  const record = probes.get(callerId);
-  if (record && Date.now() - record.firstAt > PROBE_WINDOW_MS) probes.delete(callerId);
-  if ((probes.get(callerId)?.count ?? 0) >= PROBE_MAX) {
-    throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many PIN attempts. Please try again later." });
+function spendPinCheck(caller: StaffTokenPayload): void {
+  const now = Date.now();
+  let record = pinChecks.get(caller.staffId);
+  if (!record || now - record.firstAt > PIN_CHECK_WINDOW_MS) {
+    record = { count: 0, firstAt: now };
+    pinChecks.set(caller.staffId, record);
   }
+  if (record.count >= DAILY_PIN_CHECKS[caller.role]) {
+    throw appError("TOO_MANY_REQUESTS", "PIN_CHECK_LIMIT", "Too many PIN changes. Please try again tomorrow.");
+  }
+  record.count++;
 }
 
-function recordProbe(callerId: number): void {
-  const record = probes.get(callerId);
-  if (record) record.count++;
-  else probes.set(callerId, { count: 1, firstAt: Date.now() });
-}
-
-async function branchIdsOf(db: Db, staffId: number): Promise<number[]> {
+async function branchIdsOf(db: DbConn, staffId: number): Promise<number[]> {
   const rows = await db.select({ branchId: staffBranches.branchId }).from(staffBranches)
     .where(eq(staffBranches.staffId, staffId));
   return rows.map((b) => b.branchId);
 }
 
-async function coworkersWithPin(db: Db, branchIds: number[], excludeStaffId?: number) {
+async function coworkersWithPin(db: DbConn, branchIds: number[], excludeStaffId?: number) {
   if (branchIds.length === 0) return [];
   return db.selectDistinct({ id: staff.id, pinHash: staff.pinHash })
     .from(staffBranches)
@@ -56,21 +58,35 @@ async function coworkersWithPin(db: Db, branchIds: number[], excludeStaffId?: nu
  * for any other active staff member who shares a branch with the target.
  * Pass staffId for an existing member (their branches are looked up), or
  * branchIds for a member who does not exist yet.
+ *
+ * The check and `write` run in one transaction holding row locks on the
+ * target's branches, so concurrent PIN sets in a branch run one at a time.
+ * Read committed lets a waiter see the PIN the previous holder committed.
  */
-export async function assertPinAvailable(
+export async function setPinIfAvailable<T>(
   db: Db,
   caller: StaffTokenPayload,
   target: { pin: string; staffId?: number; branchIds?: number[] },
-): Promise<void> {
-  assertNotProbing(caller.staffId);
+  write: (tx: Tx) => Promise<T>,
+): Promise<T> {
+  spendPinCheck(caller);
   const { pin, staffId } = target;
-  const branchIds = target.branchIds ?? (staffId === undefined ? [] : await branchIdsOf(db, staffId));
-  const coworkers = await coworkersWithPin(db, branchIds, staffId);
-  if ((await staffMatchingPin(pin, coworkers)).length > 0) {
-    recordProbe(caller.staffId);
+  const result = await db.transaction(async (tx) => {
+    const branchIds = target.branchIds ?? (staffId === undefined ? [] : await branchIdsOf(tx, staffId));
+    if (branchIds.length > 0) {
+      await tx.select({ id: branches.id }).from(branches)
+        .where(inArray(branches.id, branchIds)).orderBy(branches.id).for("update");
+    }
+    const coworkers = await coworkersWithPin(tx, branchIds, staffId);
+    if ((await staffMatchingPin(pin, coworkers)).length > 0) return { taken: true as const };
+    return { taken: false as const, value: await write(tx) };
+  }, { isolationLevel: "read committed" });
+
+  if (result.taken) {
     await logAudit({ staff: caller, action: "pin_conflict", entity: "staff", entityId: staffId });
-    throw new TRPCError({ code: "CONFLICT", message: "This PIN is not available. Please choose a different PIN." });
+    throw appError("CONFLICT", "PIN_UNAVAILABLE", "This PIN is not available. Please choose a different PIN.");
   }
+  return result.value;
 }
 
 /**

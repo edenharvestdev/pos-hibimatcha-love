@@ -103,7 +103,7 @@ describe("PIN identity: login and PIN uniqueness per branch", () => {
       const second = await addStaff("Dup Two", "6154", [branchId]);
 
       await expect(publicCaller().posAuth.loginWithPin({ branchId, pin: "6154" }))
-        .rejects.toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/employee code/i) });
+        .rejects.toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/ask an admin to reset your PIN/i) });
       expect((await row(first)).lastLoginAt).toBeNull();
       expect((await row(second)).lastLoginAt).toBeNull();
     });
@@ -299,6 +299,7 @@ describe("PIN identity: login and PIN uniqueness per branch", () => {
       }
       await expect(admin.staff.resetPin({ id: actor, newPin: "9598" })).rejects.toMatchObject({ code: "CONFLICT" });
       await expect(admin.staff.create({ firstName: `Probe ${tag}`, pin: "9598" })).rejects.toMatchObject({ code: "CONFLICT" });
+      for (let i = 5; i < 50; i++) await admin.staff.resetPin({ id: actor, newPin: String(9000 + i) });
       await expect(admin.staff.resetPin({ id: actor, newPin: "9710" })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
 
       const audits = await (await db()).select().from(auditLogs)

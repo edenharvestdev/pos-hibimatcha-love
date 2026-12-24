@@ -1,9 +1,26 @@
+import type { AppErrorCode } from "@shared/appErrors";
 import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from "@shared/const";
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
 
-const t = initTRPC.context<TrpcContext>().create({ transformer: superjson });
+class AppErrorCause extends Error {
+  constructor(readonly appCode: AppErrorCode) {
+    super(appCode);
+  }
+}
+
+export function appError(code: TRPCError["code"], appCode: AppErrorCode, message: string): TRPCError {
+  return new TRPCError({ code, message, cause: new AppErrorCause(appCode) });
+}
+
+const t = initTRPC.context<TrpcContext>().create({
+  transformer: superjson,
+  errorFormatter({ shape, error }) {
+    if (!(error.cause instanceof AppErrorCause)) return shape;
+    return { ...shape, data: { ...shape.data, appCode: error.cause.appCode } };
+  },
+});
 
 export const router = t.router;
 export const publicProcedure = t.procedure;

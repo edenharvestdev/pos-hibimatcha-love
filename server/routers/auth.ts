@@ -10,9 +10,9 @@ import {
 import { generateEmployeeCode } from "../lib/audit";
 import { isDefaultPassword, isDefaultPin, DEFAULT_PASSWORDS } from "../lib/defaultCredentials";
 import { createTotpSecret, getTotpUri, verifyTotpCode } from "../lib/totp";
-import { assertPinAvailable, staffMatchingPin } from "../lib/pinUniqueness";
+import { setPinIfAvailable, staffMatchingPin } from "../lib/pinUniqueness";
 import { publicStaff } from "../lib/publicStaff";
-import { publicProcedure, router, staffProcedure } from "../_core/trpc";
+import { appError, publicProcedure, router, staffProcedure } from "../_core/trpc";
 
 // ─── Rate Limiting for PIN login ────────────────────────────────────────────
 const pinAttempts = new Map<string, { count: number; firstAttempt: number }>();
@@ -153,10 +153,8 @@ export const authRouter = router({
 
       const matches = await staffMatchingPin(input.pin, branchStaffList);
       if (matches.length === 0) throw new TRPCError({ code: "UNAUTHORIZED", message: "Invalid credentials" });
-      if (matches.length > 1) throw new TRPCError({
-        code: "CONFLICT",
-        message: "This PIN is shared by more than one staff member at this branch. Sign in with your employee code and password, then change your PIN.",
-      });
+      if (matches.length > 1) throw appError("CONFLICT", "PIN_SHARED_AT_BRANCH",
+        "This PIN is shared by more than one staff member at this branch. Ask an admin to reset your PIN.");
       const [matched] = matches;
 
       // Reset rate limit on success
@@ -312,12 +310,9 @@ export const authRouter = router({
       if (member?.pinHash && !verifyPin(input.currentPin, member.pinHash))
         throw new TRPCError({ code: "UNAUTHORIZED", message: "Current PIN is incorrect" });
       if (isDefaultPin(input.newPin))
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a PIN other than the default PIN" });
-      await assertPinAvailable(db, ctx.staff, { pin: input.newPin, staffId: ctx.staff.staffId });
-
-      await db.update(staff)
-        .set({ pinHash: hashPin(input.newPin) })
-        .where(eq(staff.id, ctx.staff.staffId));
+        throw appError("BAD_REQUEST", "PIN_IS_DEFAULT", "Choose a PIN other than the default PIN");
+      await setPinIfAvailable(db, ctx.staff, { pin: input.newPin, staffId: ctx.staff.staffId },
+        (tx) => tx.update(staff).set({ pinHash: hashPin(input.newPin) }).where(eq(staff.id, ctx.staff.staffId)));
       return { success: true };
     }),
 
