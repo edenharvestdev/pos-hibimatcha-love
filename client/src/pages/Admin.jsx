@@ -13,6 +13,7 @@ import { StaffDetailDrawer } from "@/components/StaffDetailDrawer";
 import BulkInviteModal from "@/components/BulkInviteModal";
 import { ImageUploader } from "@/components/ImageUploader";
 import { OptionStockEffectsModal } from "@/components/OptionStockEffectsModal";
+import { errorText } from "@/lib/appErrors";
 
 const Stat = ({ label, value, color }) => (
   <div>
@@ -1306,7 +1307,6 @@ export const PageAdminStaff = () => {
   const { data: branchOptions = [] } = trpc.branches.listPublic.useQuery(undefined, { staleTime: 5000, refetchOnWindowFocus: true });
   const createStaff = trpc.staff.create.useMutation({
     onSuccess: () => { refetchStaff(); setModal(false); setNewStaff({ firstName: '', lastName: '', email: '', role: 'staff', pin: '', password: '', branchIds: [] }); },
-    onError: (err) => alert(err.message),
   });
 
   const roleLabel = { super_admin: 'Super Admin', staff_admin: 'Staff Admin', staff: 'Staff' };
@@ -1475,7 +1475,7 @@ export const PageAdminStaff = () => {
                 const code = result?.employeeCode;
                 alert(`Staff created!\n\nEmployee Code: ${code}${pin ? '\nPIN: ' + pin : ''}\n\nPlease share these credentials securely.`);
               } catch(e) {
-                alert('Failed: ' + (e.message || 'Unknown error'));
+                alert(`${t('Failed', 'ไม่สำเร็จ')}: ${errorText(e, t, 'Unknown error')}`);
               }
             }}
           >{createStaff.isPending ? 'Creating…' : 'Create Account'}</button>

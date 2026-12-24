@@ -408,6 +408,14 @@ const translations = {
   'nav.settlementReconciliation': { en: 'Settlement Recon', th: 'กระทบยอดเงินโอน' },
   'nav.documentNumbering': { en: 'Doc Numbering', th: 'เลขที่เอกสาร' },
   'nav.hardwarePrinting': { en: 'Hardware/Printers', th: 'ฮาร์ดแวร์/เครื่องพิมพ์' },
+
+  // ---- Server error codes (error.data.appCode) ----
+  'appError.PIN_SHARED_AT_BRANCH': { en: 'This PIN is shared by more than one staff member at this branch. Ask an admin to reset your PIN.', th: 'PIN นี้มีพนักงานในสาขานี้ใช้ซ้ำกันมากกว่าหนึ่งคน กรุณาติดต่อแอดมินเพื่อรีเซ็ต PIN ของคุณ' },
+  'appError.PIN_UNAVAILABLE': { en: 'This PIN is not available. Please choose a different PIN.', th: 'ไม่สามารถใช้ PIN นี้ได้ กรุณาเลือก PIN อื่น' },
+  'appError.PIN_CHECK_LIMIT': { en: 'Too many PIN changes. Please try again tomorrow.', th: 'เปลี่ยน PIN บ่อยเกินไป กรุณาลองใหม่พรุ่งนี้' },
+  'appError.PIN_ALREADY_SET': { en: 'You already have a PIN. Change it with your current PIN.', th: 'คุณมี PIN อยู่แล้ว กรุณาเปลี่ยนโดยใช้ PIN ปัจจุบัน' },
+  'appError.PIN_IS_DEFAULT': { en: 'Choose a PIN other than the default PIN.', th: 'กรุณาเลือก PIN ที่ไม่ใช่ PIN เริ่มต้น' },
+  'staff.pinCleared': { en: "This staff member's PIN was cleared because it may match another staff member's PIN in their branch. Set a new PIN for them with Reset PIN.", th: 'PIN ของพนักงานคนนี้ถูกล้างแล้ว เพราะอาจซ้ำกับ PIN ของพนักงานคนอื่นในสาขา กรุณาตั้ง PIN ใหม่ให้ด้วยปุ่ม Reset PIN' },
 };
 
 /**

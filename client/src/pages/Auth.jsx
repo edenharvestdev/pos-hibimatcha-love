@@ -13,9 +13,10 @@ import { trpc } from "@/lib/trpc";
 import { useQueryClient } from "@tanstack/react-query";
 import { setSession, clearSession } from "@/lib/authStore";
 import { BRAND_NAME } from '@/lib/brand';
+import { errorText } from "@/lib/appErrors";
 
 export const PageLogin = () => {
-  const { navigate, setStaff, setBranch } = useApp();
+  const { navigate, setStaff, setBranch, t } = useApp();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState("system");
   const [pin, setPin] = useState("");
@@ -125,7 +126,7 @@ export const PageLogin = () => {
       }
       navigate("/pos/terminal");
     } catch (err) {
-      setError(err.message || "Invalid PIN");
+      setError(errorText(err, t, "Invalid PIN"));
       setPin("");
     }
   };

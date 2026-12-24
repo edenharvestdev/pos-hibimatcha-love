@@ -10,6 +10,7 @@ import { Logo } from "@/components/Shell";
 import { trpc } from "@/lib/trpc";
 import { getSession, clearSession, setSession } from "@/lib/authStore";
 import { useAutomation, resetAutomation, AUTOMATION_LABELS } from "@/lib/automationSettings";
+import { errorText } from "@/lib/appErrors";
 
 
 const SETTINGS_TABS = [
@@ -456,7 +457,7 @@ const SettingsTotp = () => {
 const SettingsSecurity = () => {
   const session = getSession();
   const forceChange = session?.mustChangePassword || session?.mustChangePin;
-  const { navigate } = useApp();
+  const { navigate, t } = useApp();
   const clearForcedFlag = (patch) => {
     if (!session) return;
     const next = { ...session, ...patch };
@@ -487,7 +488,7 @@ const SettingsSecurity = () => {
       refetchMe();
       clearForcedFlag({ mustChangePin: false });
     },
-    onError: (e) => setPinMsg({ type: 'error', text: e.message || 'Failed to update PIN' }),
+    onError: (e) => setPinMsg({ type: 'error', text: errorText(e, t, 'Failed to update PIN') }),
   };
   const changePin = trpc.posAuth.changePin.useMutation(pinMutation);
   const setMyPin = trpc.staff.setMyPin.useMutation(pinMutation);

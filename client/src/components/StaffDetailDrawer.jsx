@@ -4,9 +4,10 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { IconX, IconCheck, IconError } from "@/icons";
-import { Drawer, Field, Checkbox } from "@/components";
+import { useApp, Drawer, Field, Checkbox } from "@/components";
 import { trpc } from "@/lib/trpc";
 import { getSession } from "@/lib/authStore";
+import { errorText } from "@/lib/appErrors";
 
 const roleLabel = { super_admin: "Super Admin", staff_admin: "Staff Admin", staff: "Staff" };
 const roleClass = { super_admin: "pill-matcha", staff_admin: "pill-amber", staff: "" };
@@ -24,9 +25,12 @@ function PinSection({ staffId, isSuperAdmin }) {
   const [showReset, setShowReset] = useState(false);
   const [newPin, setNewPin] = useState('');
   const [lastResetPin, setLastResetPin] = useState(null);
+  const [resetError, setResetError] = useState('');
+  const { t } = useApp();
   const { data: pinStatus } = trpc.staff.getByIdWithPinStatus.useQuery({ id: staffId }, { enabled: !!staffId, staleTime: 10000 });
   const resetPin = trpc.staff.resetPin.useMutation({
-    onSuccess: (data) => { setLastResetPin(data.newPin); setShowReset(false); setNewPin(''); },
+    onSuccess: (data) => { setLastResetPin(data.newPin); setShowReset(false); setNewPin(''); setResetError(''); },
+    onError: (e) => setResetError(errorText(e, t, 'Failed to reset PIN')),
   });
 
   return (
@@ -39,7 +43,7 @@ function PinSection({ staffId, isSuperAdmin }) {
           </div>
         </div>
         {isSuperAdmin && (
-          <button className="btn btn-ghost btn-sm" onClick={() => setShowReset(!showReset)}>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setShowReset(!showReset); setResetError(''); }}>
             {showReset ? 'Cancel' : 'Reset PIN'}
           </button>
         )}
@@ -56,7 +60,7 @@ function PinSection({ staffId, isSuperAdmin }) {
             className="input"
             placeholder="4-digit PIN"
             value={newPin}
-            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setResetError(''); }}
             maxLength={4}
             style={{ width: 120, fontFamily: 'var(--font-mono)', fontSize: 18, letterSpacing: '0.2em', textAlign: 'center' }}
           />
@@ -69,6 +73,9 @@ function PinSection({ staffId, isSuperAdmin }) {
           </button>
         </div>
       )}
+      {showReset && resetError && (
+        <div style={{ marginTop: 8, padding: '8px 12px', fontSize: 13, color: 'var(--danger)', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.2)', borderRadius: 'var(--r-default)' }}>{resetError}</div>
+      )}
     </div>
   );
 }
@@ -77,6 +84,7 @@ export function StaffDetailDrawer({ open, onClose, staffId, onUpdated }) {
   const [mode, setMode] = useState("view"); // view | edit | branches
   const [form, setForm] = useState({});
   const [selectedBranches, setSelectedBranches] = useState(new Set());
+  const { t } = useApp();
 
   // Queries
   const { data: detail, isLoading, refetch } = trpc.staff.getById.useQuery(
@@ -90,7 +98,7 @@ export function StaffDetailDrawer({ open, onClose, staffId, onUpdated }) {
 
   // Mutations
   const alertIfPinCleared = (res) => {
-    if (res?.pinCleared) alert("This staff member's PIN was cleared because it may match another staff member's PIN in their branch. Set a new PIN for them with Reset PIN.");
+    if (res?.pinCleared) alert(t('staff.pinCleared'));
   };
   const updateStaff = trpc.staff.update.useMutation({
     onSuccess: (res) => { alertIfPinCleared(res); refetch(); onUpdated?.(); setMode("view"); },
